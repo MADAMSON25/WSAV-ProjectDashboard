@@ -315,7 +315,7 @@ html,body{width:100%;min-height:100vh;font-family:'Inter','Segoe UI',system-ui,s
 .kit-flag{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-radius:3px;padding:2px 6px;white-space:nowrap;color:#ff8a80;background:rgba(192,57,43,0.12);border:1px solid rgba(192,57,43,0.35)}
 .kit-flag.info{color:#7ec8f5;background:rgba(52,152,219,0.12);border-color:rgba(52,152,219,0.35)}
 .kit-flag.gold{color:var(--wsav-gold);background:rgba(212,160,23,0.12);border-color:rgba(212,160,23,0.35)}
-.kit-card-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin:-2px 0 10px}
+.kit-card-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:10px;padding-top:9px;border-top:1px solid var(--wsav-border)}
 .kit-box{font-size:12px;color:var(--wsav-text-muted);line-height:1.5}
 .kit-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .kit-head strong{color:var(--wsav-white);font-size:13px}
@@ -334,6 +334,12 @@ html,body{width:100%;min-height:100vh;font-family:'Inter','Segoe UI',system-ui,s
 .kit-linkrow{display:flex;gap:6px;margin-top:8px}
 .kit-prompt{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding:9px 12px;border:1px solid rgba(46,204,113,0.35);background:rgba(46,204,113,0.08);border-radius:8px;font-size:12px;color:var(--wsav-offwhite)}
 .kit-prompt .kit-assign{margin-left:auto}
+.kit-grp{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid rgba(26,80,72,0.5)}
+.kit-grp-n{flex:1;font-size:12px;color:var(--wsav-offwhite)}
+.kit-grp .kit-flag{min-width:150px;text-align:center}
+.kit-mini{display:flex;gap:10px;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(26,80,72,0.35)}
+.kit-mini-part{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wsav-offwhite)}
+.kit-mini-st{color:var(--wsav-text-muted);white-space:nowrap}
 .kit-linkrow input{flex:1;font-size:12px;padding:6px 9px}
 .hdr-btn{position:relative}
 .hdr-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;border-radius:9px;background:var(--wsav-gold);color:var(--wsav-dark3);font-size:10px;font-weight:800;padding:0 5px;margin-left:6px}
@@ -1613,7 +1619,7 @@ const KIT_RED_DAYS     = 5;                      // working days before install:
 const KIT_REFRESH_MIN  = 10;                     // re-check device sheets at most this often
 const XLSX_SRC         = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
 const DASH_URL         = location.origin+location.pathname;
-const KIT_READY        = new Set(['received','allocated to prj','picked','build','shipped']);
+const KIT_READY        = new Set(['received','allocated to prj','picked','build','shipped','vested stock']);  // statuses that mean the kit is in our hands
 
 const escH=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kNorm=s=>String(s??'').toLowerCase().replace(/\s+/g,' ').trim().replace(/:$/,'').trim();
@@ -1649,14 +1655,24 @@ async function spFetchAbs(url,opts={}){
 /* ── Device sheet: find, download, read ── */
 let kitCache={},kitLastLoad=0,kitLoading=false,kitSearchErr='';
 function fileJobNums(name){return(String(name||'').match(/\d{3,}/g)||[]).filter(x=>x!=='009');}
-function kitMatchScore(f,n){
-  const path=decodeURIComponent(String(f.Path||'')).split('?')[0];
-  const folders=path.split('/').slice(3,-1).join('/');
-  const inFolder=(folders.match(/\d{3,}/g)||[]).includes(n);
+/* The job number as written on the dashboard, plus the short form without the leading "10" (101607 → 1607),
+   unless that short form is itself another job's number on the dashboard */
+function jobNumForms(num,allNums){
+  const n=String(num||'').replace(/\D/g,'');if(!n)return[];
+  const f=[n];
+  if(/^10\d{4}$/.test(n)){const short=n.slice(2);if(!allNums.has(short))f.push(short);}
+  return f;
+}
+function kitMatchScore(f,forms){
+  let path=String(f.Path||'');try{path=decodeURIComponent(path);}catch(e){}
+  const folders=path.split('?')[0].split('/').slice(3,-1).join('/');
+  const inFolder=(folders.match(/\d{3,}/g)||[]).some(x=>forms.includes(x));
   const nums=fileJobNums(f.Filename);
-  const inName=nums.includes(n);
-  if(!inFolder&&nums[0]!==n)return 0;  // a number later in the file name (e.g. a quote number) is not enough on its own
-  return (inFolder?4:0)+(inName?2:0)+(nums[0]===n?1:0);
+  // the last number in the file name is the quote number, so it only counts when it's the only number
+  const inName=nums.some((x,i)=>forms.includes(x)&&(nums.length===1||i<nums.length-1));
+  if(!inFolder&&!inName)return 0;
+  const exact=(folders.match(/\d{3,}/g)||[]).includes(forms[0])||nums.includes(forms[0]);
+  return (inFolder?4:0)+(inName?2:0)+(exact?1:0);
 }
 async function kitFindSheets(){
   const q=encodeURIComponent(`'${KIT_SHEET_QUERY}'`);
@@ -1750,12 +1766,13 @@ async function loadKit(force){
     let found=[],searchOk=true;
     try{found=await kitFindSheets();kitSearchErr='';}catch(e){searchOk=false;kitSearchErr=e.message;console.warn('Device sheet search failed:',e);}
     const jobs=[];
+    const allNums=new Set(state.projects.map(p=>String(p.num||'').replace(/\D/g,'')).filter(Boolean));
     state.projects.filter(kitActive).forEach(p=>{
       const link=sheetLinks[p.spId];let src=null;
       if(link&&link.url)src={url:link.url,name:decodeURIComponent(link.url.split('?')[0].split('/').pop()||'Linked sheet'),mod:'',linked:true};
       else if(p.num){
-        const n=String(p.num).replace(/\D/g,'');
-        const m=n&&found.map(f=>({f,sc:kitMatchScore(f,n)})).filter(x=>x.sc>0)
+        const forms=jobNumForms(p.num,allNums);
+        const m=forms.length&&found.map(f=>({f,sc:kitMatchScore(f,forms)})).filter(x=>x.sc>0)
           .sort((a,b)=>(b.sc-a.sc)||String(b.f.LastModifiedTime).localeCompare(String(a.f.LastModifiedTime))).map(x=>x.f)[0];
         if(m)src={url:m.Path,name:m.Filename,mod:m.LastModifiedTime||''};
       }
@@ -1845,7 +1862,7 @@ async function setupActionsList(btn){
     await loadActions();
     showSPBanner('Comments & Actions list is set up');
   }catch(e){
-    showSPBanner(`Couldn't set up the ${ACTIONS_LIST} list: ${e.message}`,true);
+    showSPBanner(/^403/.test(e.message)?`The dashboard isn't allowed to create lists (its Azure app needs the AllSites.Manage permission). Create the ${ACTIONS_LIST} list by hand in SharePoint instead, then refresh.`:`Couldn't set up the ${ACTIONS_LIST} list: ${e.message}`,true);
   }
   if(panelP)renderCommentsInPanel(panelP,true);
 }
@@ -1938,7 +1955,7 @@ function kitCardRow(p){
 const _makeCard_base=makeCard;
 makeCard=function(p,isArchive){
   const card=_makeCard_base(p,isArchive);
-  if(!isArchive){const r=kitCardRow(p);if(r){const tasks=card.querySelector('.card-tasks');tasks?card.insertBefore(r,tasks):card.appendChild(r);}}
+  if(!isArchive){const r=kitCardRow(p);if(r)card.appendChild(r);}
   return card;
 };
 const _renderUrgentBanner_base=renderUrgentBanner;
@@ -1984,10 +2001,10 @@ renderPanelContent=function(p){
   _renderPanelContent_base(p);
   panelP=p;
   const c=document.getElementById('panel-content');
-  const phasesHead=[...c.querySelectorAll('.section-head')].find(h=>/phases/i.test(h.textContent));
+  const notesLabel=c.querySelector('.notes-label');
   const kit=document.createElement('div');
   kit.innerHTML=`<div class="section-head">Kit Readiness</div><div class="kit-box" id="dp-kit"></div>`;
-  if(phasesHead)c.insertBefore(kit,phasesHead);else c.appendChild(kit);
+  if(notesLabel)c.insertBefore(kit,notesLabel);else c.appendChild(kit);
   const notes=c.querySelector('.notes-area');
   const cm=document.createElement('div');
   cm.innerHTML=`<div class="section-head">Comments &amp; Actions</div><div id="dp-comments"></div>`;
@@ -2023,19 +2040,24 @@ function renderKitInPanel(p){
     h=`<div class="kit-head"><span class="kit-chip kit-${s.rag}">${escH(s.label)}</span><strong>${s.ready}/${s.total} Ready</strong><span>${escH(when)}</span></div>`;
     const flags=[s.notOrd&&`<span class="kit-flag">${s.notOrd} Not Ordered</span>`,s.lic&&`<span class="kit-flag">${s.lic} Licence${s.lic>1?'s':''} Not Ordered</span>`,
       s.confirm&&`<span class="kit-flag info">${s.confirm} Confirm Site Delivery</span>`,s.client.length&&`<span class="kit-flag info">${s.client.length} Client Supplied</span>`].filter(Boolean).join(' ');
-    if(flags)h+=`<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px">${flags}</div>`;
     const age=sheetAgeText(e);
     h+=`<div class="kit-src"><a href="${escH(e.url)}" target="_blank" rel="noopener">${escH(e.name||'Device sheet')}</a>${age?`<span style="${sheetStale(p)?'color:var(--wsav-gold);font-weight:700':''}">${escH(age)}</span>`:''}${e.linked?'<span>(linked manually)</span>':''}
       <button class="kit-link" type="button" id="kit-refresh">${kitLoading?'Refreshing…':'Refresh'}</button><button class="kit-link" type="button" id="kit-link-toggle">Change Link</button></div>${linkRow}`;
     const needs=[...s.out,...s.confirmLines];
-    if(needs.length)h+=`<div class="field-label" style="margin-top:4px">Needs Attention</div>`+needs.map(l=>kitLineHTML(l,true)).join('');
+    const groups=kitGroups(s);kitPanelGroups=groups;
+    if(groups.length){
+      h+=`<div class="field-label" style="margin-top:4px">Needs Attention</div>`+groups.map((g,i)=>`<div class="kit-grp">
+        <span class="kit-flag ${g.info?'info':''}">${escH(g.label)}</span><span class="kit-grp-n">${g.lines.length} line${g.lines.length>1?'s':''} · ${g.qty} item${g.qty!==1?'s':''}</span>
+        <button class="kit-assign" type="button" data-grp="${i}">Assign</button></div>`).join('')+
+        `<div class="kit-src" style="margin-top:8px"><a href="${escH(e.url)}" target="_blank" rel="noopener">Open Device Sheet</a></div>`;
+    }
     else{
       h+=`<div style="color:#6ee68b;font-weight:600">✓ Everything is in our hands</div>`;
       const er=equipReceivedTask(p);
       if(er&&!er.done)h+=`<div class="kit-prompt"><span style="flex:1;min-width:180px">All kit is in. Tick <strong>Equipment Received</strong>? This sends the usual email to the team.</span><button class="kit-assign" type="button" id="kit-tick-received">Tick It</button></div>`;
     }
-    if(s.client.length)h+=`<div class="field-label" style="margin-top:12px">Client Supplied</div>`+s.client.map(l=>kitLineHTML(l,true)).join('');
-    h+=`<details class="kit-all"><summary>All Lines (${e.lines.length})</summary>${e.lines.map(l=>kitLineHTML(l,false)).join('')}</details>`;
+    const items=[...needs,...s.client];
+    if(items.length)h+=`<details class="kit-all"><summary>Show Items (${items.length})</summary>${items.map(l=>`<div class="kit-mini"><span class="kit-mini-part" title="${escH(l.desc)}">${escH(l.part||l.desc)}</span><span>×${escH(l.qty||'1')}</span><span class="kit-mini-st">${escH(l._c.label)}</span></div>`).join('')}</details>`;
   }
   box.innerHTML=h;
   const rf=document.getElementById('kit-refresh');if(rf)rf.onclick=()=>loadKit(true);
@@ -2055,9 +2077,36 @@ function renderKitInPanel(p){
     t.done=true;saveProject(p);renderPhasesInPanel(p);renderGrid();renderStats();renderKitInPanel(p);
     triggerEquipmentReceivedEmail(p);
   };
-  box.querySelectorAll('.kit-assign[data-row]').forEach(b=>b.onclick=()=>{const l=(e.lines||[]).find(x=>String(x.row)===b.dataset.row);if(l)prefillAssign(p,l);});
+  box.querySelectorAll('.kit-assign[data-grp]').forEach(b=>b.onclick=()=>{const g=kitPanelGroups[+b.dataset.grp];if(g)prefillAssignGroup(p,g);});
 }
 function equipReceivedTask(p){for(const ph of(p.phases||[]))for(const t of(ph.tasks||[]))if((t.text||'').trim().toLowerCase()==='equipment received')return t;return null;}
+let kitPanelGroups=[];
+function kitGroups(s){
+  const order=['Not Ordered','Licence Not Ordered','On Order'];
+  const g={};
+  const add=(label,l,info)=>{const q=parseFloat(String(l.qty).replace(/[^\d.]/g,''));const k=g[label]||(g[label]={label,info,lines:[],qty:0});k.lines.push(l);k.qty+=isNaN(q)?1:q;};
+  s.out.forEach(l=>add(l._c.label,l,false));
+  s.confirmLines.forEach(l=>add('Confirm Site Delivery',l,true));
+  s.client.forEach(l=>add('Client Supplied',l,true));
+  const rank=x=>{const i=order.indexOf(x.label);return i<0?(x.info?10:5):i;};
+  return Object.values(g).sort((a,b)=>rank(a)-rank(b));
+}
+function prefillAssignGroup(p,g){
+  const parts=g.lines.map(l=>l.part||l.desc).filter(Boolean);
+  const list=parts.slice(0,3).join(', ')+(parts.length>3?` and ${parts.length-3} more`:'');
+  const msg=` ${g.qty} item${g.qty!==1?'s':''} ${g.label} (${list}). Details on the device sheet.${p.due?` Needed for install on ${formatDue(p.due)}.`:''}`;
+  prefillMsg(p,msg);
+}
+function prefillMsg(p,msg){
+  const ta=document.getElementById('cm-text');
+  if(!ta){showSPBanner('Set up the Comments & Actions list first to assign actions',true);return;}
+  ta.value='@'+msg;ta._mentions=[];
+  const act=document.getElementById('cm-action'),due=document.getElementById('cm-due');
+  if(act){act.checked=true;due.style.display='';}
+  if(due){let d=addWorkingDays(today(),2);if(p.due){const inst=new Date(p.due);inst.setHours(0,0,0,0);if(inst<d)d=inst;}if(d<today())d=today();due.value=ymd(d);}
+  ta.scrollIntoView({behavior:'smooth',block:'center'});
+  ta.focus();ta.setSelectionRange(1,1);ta.dispatchEvent(new Event('input'));
+}
 function prefillAssign(p,l){
   const ta=document.getElementById('cm-text');if(!ta)return;
   const c=l._c||{};
@@ -2117,7 +2166,7 @@ function renderCommentsInPanel(p,full){
   if(!spAccount){box.innerHTML='<div class="kit-box">Sign in to see comments.</div>';return;}
   if(!p.spId){box.innerHTML='<div class="kit-box">Save this project to SharePoint first.</div>';return;}
   if(actionsListMissing){
-    box.innerHTML=`<div class="kit-box">The <strong>${escH(ACTIONS_LIST)}</strong> list doesn't exist on the Engineering site yet. Set it up once and comments will work for everyone.
+    box.innerHTML=`<div class="kit-box">The <strong>${escH(ACTIONS_LIST)}</strong> list doesn't exist on the Engineering site yet. A site owner needs to set it up once, then comments work for everyone.
       <div style="margin-top:8px"><button class="btn-outline" type="button" id="cm-setup" style="font-size:11px;padding:7px 14px">Set Up Comments List</button></div></div>`;
     document.getElementById('cm-setup').onclick=function(){setupActionsList(this);};return;
   }
