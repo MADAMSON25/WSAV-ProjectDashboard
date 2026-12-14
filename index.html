@@ -334,6 +334,9 @@ html,body{width:100%;min-height:100vh;font-family:'Inter','Segoe UI',system-ui,s
 .kit-linkrow{display:flex;gap:6px;margin-top:8px}
 .kit-prompt{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding:9px 12px;border:1px solid rgba(46,204,113,0.35);background:rgba(46,204,113,0.08);border-radius:8px;font-size:12px;color:var(--wsav-offwhite)}
 .kit-prompt .kit-assign{margin-left:auto}
+.cm-add{width:100%;background:none;border:1px dashed var(--wsav-border-light);border-radius:8px;color:var(--wsav-gold);font-size:12px;font-weight:600;padding:9px;cursor:pointer;font-family:inherit}
+.cm-add:hover{background:rgba(212,160,23,0.08)}
+.panel-more{margin-top:20px;padding-top:16px;border-top:1px solid var(--wsav-border)}
 .kit-grp{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid rgba(26,80,72,0.5)}
 .kit-grp-n{flex:1;font-size:12px;color:var(--wsav-offwhite)}
 .kit-grp .kit-flag{min-width:150px;text-align:center}
@@ -1736,6 +1739,16 @@ function filterMatch(p){
   if(state.filter==='kit-risk'){const s=kitSummary(p);return !!s&&(s.rag==='red'||s.rag==='amber');}
   return p.status===state.filter;
 }
+const KIT_PRE_INSTALL=['Planning','Scheduled'];
+function kitWorthShowing(p){
+  const s=kitSummary(p),e=kitCache[p.spId];
+  if(KIT_PRE_INSTALL.includes(p.status)){
+    if(s)return s.total>0;                                   // hide "0/0" sheets with no kit lines
+    if(e&&(e.missing||e.err)){const wd=workingDaysUntil(p.due);return wd!=null&&wd<=KIT_AMBER_DAYS;}  // only nag about a missing sheet near install
+    return false;
+  }
+  return !!s&&s.total>0&&(s.rag==='red'||s.rag==='amber');   // started on site: only if something is still outstanding
+}
 function kitActive(p){return p&&p.spId&&!p.archived&&p.status!=='Complete'&&p.status!=='Handover';}
 function kitSummary(p){
   const e=kitCache[p.spId];if(!e||!e.lines)return null;
@@ -1938,16 +1951,14 @@ function kitCardRow(p){
   const row=document.createElement('div');row.className='kit-card-row';
   const s=kitSummary(p),e=kitCache[p.spId],acts=openActionsFor(p.spId).length;
   let h='';
-  if(s){
-    h+=`<span class="kit-chip kit-${s.rag}" title="${escH(s.label)}">Kit ${s.ready}/${s.total} Ready</span>`;
-    if(s.notOrd)h+=`<span class="kit-flag">${s.notOrd} Not Ordered</span>`;
-    if(s.lic)h+=`<span class="kit-flag">${s.lic} Licence${s.lic>1?'s':''} Not Ordered</span>`;
-    if(s.confirm)h+=`<span class="kit-flag info">${s.confirm} Confirm Site Delivery</span>`;
-    if(s.client.length)h+=`<span class="kit-flag info">${s.client.length} Client Supplied</span>`;
-    if(sheetStale(p))h+=`<span class="kit-flag gold" title="The device sheet hasn't changed in ${sheetAgeDays(e)} days">Sheet Not Updated ${sheetAgeDays(e)} Days</span>`;
-  }else if(e&&e.missing){h+=`<span class="kit-chip kit-grey">No Device Sheet</span>`;}
-  else if(e&&e.err){h+=`<span class="kit-chip kit-grey" title="${escH(e.err)}">Sheet Unreadable</span>`;}
-  else if(kitLoading){h+=`<span class="kit-chip kit-grey">Checking Kit…</span>`;}
+  if(kitWorthShowing(p)){
+    if(s){
+      const tip=[s.label,s.notOrd&&`${s.notOrd} not ordered`,s.lic&&`${s.lic} licence${s.lic>1?'s':''} not ordered`,s.out.length-s.notOrd-s.lic>0&&`${s.out.length-s.notOrd-s.lic} on order`,
+        s.confirm&&`${s.confirm} to confirm on site`,sheetStale(p)&&`sheet not updated in ${sheetAgeDays(e)} days`].filter(Boolean).join(' · ');
+      h+=`<span class="kit-chip kit-${s.rag}" title="${escH(tip)}">Kit ${s.ready}/${s.total}</span>`;
+    }else if(e&&e.missing)h+=`<span class="kit-chip kit-grey">No Device Sheet</span>`;
+    else if(e&&e.err)h+=`<span class="kit-chip kit-grey" title="${escH(e.err)}">Sheet Unreadable</span>`;
+  }
   if(acts)h+=`<span class="kit-flag gold">${acts} Open Action${acts>1?'s':''}</span>`;
   if(!h)return null;
   row.innerHTML=h;return row;
@@ -2009,6 +2020,13 @@ renderPanelContent=function(p){
   const cm=document.createElement('div');
   cm.innerHTML=`<div class="section-head">Comments &amp; Actions</div><div id="dp-comments"></div>`;
   if(notes&&notes.nextSibling)c.insertBefore(cm,notes.nextSibling);else c.appendChild(cm);
+  const danger=document.getElementById('dp-delete-wrap');
+  const arch=document.getElementById('dp-archive'),all=document.getElementById('dp-complete-all');
+  if(danger&&danger.parentElement&&arch&&all){
+    const more=document.createElement('div');more.className='panel-more';
+    more.appendChild(all.parentElement);more.appendChild(arch.parentElement);
+    danger.parentElement.parentElement.insertBefore(more,danger.parentElement);
+  }
   renderKitInPanel(p);renderCommentsInPanel(p,true);
 };
 function kitLineHTML(l,assign){
@@ -2025,6 +2043,8 @@ function renderKitInPanel(p){
   if(!p.spId){box.textContent='Save this project to SharePoint first.';return;}
   if(!kitActive(p)){box.textContent='Kit readiness is tracked for active jobs only.';return;}
   const e=kitCache[p.spId],s=kitSummary(p),link=sheetLinks[p.spId];
+  const sec=box.parentElement;
+  if(sec)sec.style.display=(!e||KIT_PRE_INSTALL.includes(p.status)||kitWorthShowing(p)||(e&&e.linked))?'':'none';  // pre-install jobs keep it so a sheet can be linked
   const linkRow=`<div class="kit-linkrow" id="kit-linkrow" style="display:none"><input class="wsav-input" id="kit-link-input" placeholder="Paste the device sheet's SharePoint link…" value="${escH(link?link.url:'')}"/><button class="btn-outline" type="button" id="kit-link-save" style="padding:6px 12px;font-size:11px">Save</button></div>`;
   const listNote=actionsListMissing?`<div style="margin-top:6px;font-size:11px">Set up the Comments &amp; Actions list below to save a sheet link.</div>`:'';
   let h='';
@@ -2036,7 +2056,16 @@ function renderKitInPanel(p){
     h=`<div style="color:#ff8a80">Couldn't read ${escH(e.name||'the device sheet')}: ${escH(e.err)}</div>
       <div class="kit-src"><button class="kit-link" type="button" id="kit-link-toggle">Change Link</button><button class="kit-link" type="button" id="kit-refresh">Refresh</button></div>${linkRow}`;
   }else if(s){
-    const when=s.wd==null?'No install date set':s.wd<0?`Install date passed (${formatDue(p.due)})`:s.wd===0?'Install today':`Install in ${s.wd} working day${s.wd>1?'s':''} (${formatDue(p.due)})`;
+    const when=s.wd==null?'No install date set':s.wd<0?'Install date passed':s.wd===0?'Install today':`${s.wd} working day${s.wd>1?'s':''} to install`;
+    if(s.total&&s.ready===s.total){
+      const er=equipReceivedTask(p);
+      h=`<div class="kit-head"><span class="kit-chip kit-green">✓ Kit Complete</span><strong>${s.ready}/${s.total}</strong><a class="kit-link" href="${escH(e.url)}" target="_blank" rel="noopener">Open Sheet</a></div>`+
+        (er&&!er.done?`<div class="kit-prompt"><span style="flex:1;min-width:180px">All kit is in. Tick <strong>Equipment Received</strong>? This sends the usual email to the team.</span><button class="kit-assign" type="button" id="kit-tick-received">Tick It</button></div>`:'');
+      box.innerHTML=h;
+      const tk0=document.getElementById('kit-tick-received');
+      if(tk0)tk0.onclick=()=>{const t=equipReceivedTask(p);if(!t||t.done)return;t.done=true;saveProject(p);renderPhasesInPanel(p);renderGrid();renderStats();renderKitInPanel(p);triggerEquipmentReceivedEmail(p);};
+      return;
+    }
     h=`<div class="kit-head"><span class="kit-chip kit-${s.rag}">${escH(s.label)}</span><strong>${s.ready}/${s.total} Ready</strong><span>${escH(when)}</span></div>`;
     const flags=[s.notOrd&&`<span class="kit-flag">${s.notOrd} Not Ordered</span>`,s.lic&&`<span class="kit-flag">${s.lic} Licence${s.lic>1?'s':''} Not Ordered</span>`,
       s.confirm&&`<span class="kit-flag info">${s.confirm} Confirm Site Delivery</span>`,s.client.length&&`<span class="kit-flag info">${s.client.length} Client Supplied</span>`].filter(Boolean).join(' ');
@@ -2097,7 +2126,9 @@ function prefillAssignGroup(p,g){
   const msg=` ${g.qty} item${g.qty!==1?'s':''} ${g.label} (${list}). Details on the device sheet.${p.due?` Needed for install on ${formatDue(p.due)}.`:''}`;
   prefillMsg(p,msg);
 }
+function showComposer(){const w=document.getElementById('cm-compose-wrap'),b=document.getElementById('cm-add');if(w)w.style.display='';if(b)b.style.display='none';}
 function prefillMsg(p,msg){
+  showComposer();
   const ta=document.getElementById('cm-text');
   if(!ta){showSPBanner('Set up the Comments & Actions list first to assign actions',true);return;}
   ta.value='@'+msg;ta._mentions=[];
@@ -2158,7 +2189,7 @@ function wireCommentButtons(root,after){
 function renderCommentList(p){
   const el=document.getElementById('cm-list');if(!el)return;
   const list=actions.filter(a=>String(a.ProjectId)===String(p.spId));
-  el.innerHTML=list.length?list.map(a=>commentHTML(a)).join(''):'<div style="font-size:12px;color:var(--wsav-text-muted)">No comments yet. Type @ to mention someone.</div>';
+  el.innerHTML=list.map(a=>commentHTML(a)).join('');el.style.display=list.length?'':'none';
   wireCommentButtons(el,()=>renderCommentList(p));
 }
 function renderCommentsInPanel(p,full){
@@ -2171,13 +2202,17 @@ function renderCommentsInPanel(p,full){
     document.getElementById('cm-setup').onclick=function(){setupActionsList(this);};return;
   }
   if(!full&&document.getElementById('cm-list')){renderCommentList(p);return;}
+  const hasComments=actions.some(a=>String(a.ProjectId)===String(p.spId));
   box.innerHTML=`<div class="cm-list" id="cm-list"></div>
+    <button class="cm-add" type="button" id="cm-add" style="${hasComments?'display:none':''}">+ Add Comment</button>
+    <div id="cm-compose-wrap" style="${hasComments?'':'display:none'}">
     <div class="cm-compose"><textarea class="wsav-input" id="cm-text" placeholder="Add a comment… type @ to mention someone"></textarea><div class="cm-pop" id="cm-pop"></div></div>
     <div class="cm-row"><label><input type="checkbox" id="cm-action"/> Make This An Action</label>
       <input class="wsav-input" type="date" id="cm-due" style="display:none"/>
       <button class="btn-gold" type="button" id="cm-post" style="margin-left:auto;padding:7px 16px;font-size:12px">Post</button></div>
-    <div class="cm-err" id="cm-err"></div>`;
+    <div class="cm-err" id="cm-err"></div></div>`;
   renderCommentList(p);wireComposer(p);
+  document.getElementById('cm-add').onclick=()=>{showComposer();document.getElementById('cm-text').focus();};
   if(highlightComment){const t=document.getElementById('cm-'+highlightComment);if(t)setTimeout(()=>t.scrollIntoView({behavior:'smooth',block:'center'}),150);}
 }
 function mentionQuery(ta){const before=ta.value.slice(0,ta.selectionStart);const m=before.match(/(?:^|\s)@([^\s@]{0,30})$/);return m?m[1].toLowerCase():null;}
