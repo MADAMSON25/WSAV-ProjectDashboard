@@ -348,12 +348,28 @@ html,body{width:100%;min-height:100vh;font-family:'Inter','Segoe UI',system-ui,s
 .hdr-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;border-radius:9px;background:var(--wsav-gold);color:var(--wsav-dark3);font-size:10px;font-weight:800;padding:0 5px;margin-left:6px}
 .hdr-badge.red{background:#ff5555;color:#fff}
 .wide-modal{width:1100px;max-width:96vw;max-height:90vh;overflow:auto;padding:1.6rem 1.8rem}
-.kt-table{width:100%;border-collapse:collapse;font-size:12px;min-width:860px}
+.kt-table{width:100%;border-collapse:collapse;font-size:12px;min-width:640px}
 .kt-table th{text-align:left;font-size:10px;color:var(--wsav-gold);text-transform:uppercase;letter-spacing:0.06em;padding:7px 8px;background:var(--wsav-dark2);white-space:nowrap}
 .kt-table td{padding:7px 8px;border-bottom:1px solid rgba(26,80,72,0.5);vertical-align:top;color:var(--wsav-offwhite)}
 .kt-table td.muted{color:var(--wsav-text-muted)}
 .kt-job{color:var(--wsav-gold);cursor:pointer;font-weight:600}
 .kt-job:hover{text-decoration:underline}
+.ktj-head,.ktj summary{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) 80px minmax(0,3fr);gap:12px;align-items:center}
+.ktj-head{font-size:10px;color:var(--wsav-gold);text-transform:uppercase;letter-spacing:0.06em;font-weight:700;padding:7px 12px 7px 30px;background:var(--wsav-dark2);border-radius:6px 6px 0 0}
+.ktj{border-bottom:1px solid rgba(26,80,72,0.6)}
+.ktj summary{cursor:pointer;padding:10px 12px;font-size:12px;color:var(--wsav-offwhite);list-style:none;position:relative;padding-left:30px}
+.ktj summary::-webkit-details-marker{display:none}
+.ktj summary::before{content:'▸';position:absolute;left:12px;top:11px;color:var(--wsav-text-muted);transition:transform .15s}
+.ktj[open] summary::before{transform:rotate(90deg)}
+.ktj summary:hover{background:rgba(212,160,23,0.05)}
+.ktj-sum{display:flex;gap:5px;flex-wrap:wrap}
+.ktj-items{min-width:0;margin:0 0 10px 30px;width:calc(100% - 30px)}
+.ktj-name{font-weight:600}
+.ktj-ok{margin-top:18px}
+.ktj-ok>summary{cursor:pointer;list-style:none}
+.ktj-ok>summary::-webkit-details-marker{display:none}
+.ktj-ok>summary::before{content:'▸ '}
+.ktj-ok[open]>summary::before{content:'▾ '}
 .cm-list{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
 .cm-item{background:var(--wsav-dark2);border:1px solid var(--wsav-border);border-radius:8px;padding:9px 11px}
 .cm-item.hl{border-color:var(--wsav-gold)}
@@ -550,7 +566,7 @@ html,body{width:100%;min-height:100vh;font-family:'Inter','Segoe UI',system-ui,s
 <div class="modal-bg" id="kit-modal" style="z-index:1000">
   <div class="modal wide-modal">
     <div class="rfi-top">
-      <div><div class="modal-title" style="margin-bottom:4px">Kit Readiness</div><div class="rfi-sub" id="kt-sub">Outstanding equipment across all active jobs, from each job's G009 Device Info Sheet.</div></div>
+      <div><div class="modal-title" style="margin-bottom:4px">Kit Readiness</div><div class="rfi-sub" id="kt-sub">Outstanding equipment by job, from each job's G009 Device Info Sheet. Click a job to see its items.</div></div>
       <button class="rfi-close" type="button" onclick="closeKitModal()" aria-label="Close">✕</button>
     </div>
     <div class="ma-tabs" id="kt-tabs"></div>
@@ -1720,9 +1736,11 @@ function kitParse(buf){
   }
   throw new Error('No equipment table (Part Code / Qty headers) found in the sheet');
 }
-function kitHasPO(l){const v=String(l.po||'').trim();return !!v&&!/^(n\/?a|tbc|-)$/i.test(v);}
+function kitHasPO(l){const v=String(l.po||'').trim();return /\bPO\s*[-:#]?\s*\d+/i.test(v)||/\d{3,}/.test(v);}  // needs a PO number, not just a note
+const KIT_IGNORE=/cables?\s*(and|&|\/)\s*consumables|consumables/i;  // standard quote lines, e.g. "Small Cables and Consumables"
 function kitClassify(l,wd){
   const s=kNorm(l.status),po=kitHasPO(l);
+  if(KIT_IGNORE.test(l.part)||KIT_IGNORE.test(l.desc))return{k:'excluded',label:'Standard Item'};
   if(s==='do not order')return{k:'excluded',label:'Do Not Order'};
   if(s==='client issue')return{k:'client',label:'Client Supplied'};
   if(s.includes('licen')||s.includes('warranty'))return po?{k:'ready',label:'Licence Ordered',lic:true}:{k:'out',label:'Licence Not Ordered',lic:true,notOrdered:true};
@@ -2288,8 +2306,9 @@ function renderKitModal(){
     if(s.rag==='red')red++;if(s.rag==='amber')amber++;
     [...s.out,...s.confirmLines,...s.client].forEach(l=>rows.push({p,s,l}));
   });
-  const tabs=[['out','All Outstanding',rows.filter(r=>r.l._c.k==='out').length],['not','Not Ordered',rows.filter(r=>r.l._c.notOrdered).length],
-    ['confirm','Confirm Delivery',rows.filter(r=>r.l._c.confirm).length],['client','Client Supplied',rows.filter(r=>r.l._c.k==='client').length],['missing','No Sheet',missing.length+errs.length]];
+  const jobsWhere=fn=>new Set(rows.filter(fn).map(r=>r.p)).size;
+  const tabs=[['out','Outstanding',jobsWhere(r=>r.l._c.k==='out')],['not','Not Ordered',jobsWhere(r=>r.l._c.notOrdered)],
+    ['confirm','Confirm Delivery',jobsWhere(r=>r.l._c.confirm)],['client','Client Supplied',jobsWhere(r=>r.l._c.k==='client')],['missing','No Sheet',missing.length+errs.length]];
   document.getElementById('kt-tabs').innerHTML=tabs.map(([k,l,n])=>`<button type="button" class="${ktTab===k?'on':''}" data-t="${k}">${l} (${n})</button>`).join('')+
     `<button type="button" id="kt-refresh" style="margin-left:auto">${kitLoading?'Refreshing…':'↻ Refresh'}</button>`;
   document.querySelectorAll('#kt-tabs [data-t]').forEach(b=>b.onclick=()=>{ktTab=b.dataset.t;renderKitModal();});
@@ -2306,11 +2325,27 @@ function renderKitModal(){
   }
   const f=ktTab==='not'?r=>r.l._c.notOrdered:ktTab==='confirm'?r=>r.l._c.confirm:ktTab==='client'?r=>r.l._c.k==='client':r=>r.l._c.k==='out';
   const list=rows.filter(f);
-  body.innerHTML=list.length?`<table class="kt-table"><thead><tr><th style="width:20%">Job</th><th style="width:9%">Install</th><th style="width:9%">Kit</th><th style="width:22%">Item</th><th style="width:5%">Qty</th><th style="width:10%">Vendor</th><th style="width:10%">PO</th><th style="width:10%">State</th><th style="width:5%">Bay</th></tr></thead><tbody>${
-    list.map(({p,s,l})=>`<tr><td><span class="kt-job" data-open="${p.spId}">${escH(jobLabel(p))}</span></td><td>${escH(formatDue(p.due)||'—')}${s.wd!=null?`<div class="kit-line-sub">${s.wd<0?'Passed':s.wd+' working days'}</div>`:''}</td>
-      <td><span class="kit-chip kit-${s.rag}">${s.ready}/${s.total}</span></td><td>${escH(l.part)}${l.desc&&l.desc!==l.part?`<div class="kit-line-sub">${escH(l.desc)}</div>`:''}</td>
-      <td>${escH(l.qty)}</td><td class="muted">${escH(l.vendor||'—')}</td><td class="muted">${escH(l.po||'—')}</td><td><span class="kit-flag ${l._c.k==='out'?'':'info'}">${escH(l._c.label)}</span></td><td class="muted">${escH(l.bay||'—')}</td></tr>`).join('')}</tbody></table>`
+  // one row per job (job, install, kit, counts); click to see its items
+  const byJob=[];list.forEach(r=>{let g=byJob.find(x=>x.p===r.p);if(!g)byJob.push(g={p:r.p,s:r.s,lines:[]});g.lines.push(r.l);});
+  const rank={red:0,amber:1,green:2,grey:3};
+  byJob.sort((a,b)=>(rank[a.s.rag]-rank[b.s.rag])||String(a.p.due||'9999').localeCompare(String(b.p.due||'9999')));
+  const jobRow=({p,s,lines})=>{
+    const counts={};lines.forEach(l=>{counts[l._c.label]=(counts[l._c.label]||0)+1;});
+    const sum=Object.entries(counts).map(([k,n])=>`<span class="kit-flag ${/confirm|client/i.test(k)?'info':''}">${n} ${escH(k)}</span>`).join(' ');
+    const when=s.wd==null?'':s.wd<0?'Passed':`${s.wd} working day${s.wd===1?'':'s'}`;
+    return `<details class="ktj"><summary><span class="ktj-name"><span class="kt-job" data-open="${p.spId}">${escH(jobLabel(p))}</span></span>
+      <span>${escH(formatDue(p.due)||'—')}${when?`<div class="kit-line-sub">${when}</div>`:''}</span>
+      <span><span class="kit-chip kit-${s.rag}">${s.ready}/${s.total}</span></span><span class="ktj-sum">${sum}</span></summary>
+      <table class="kt-table ktj-items"><thead><tr><th style="width:38%">Item</th><th style="width:6%">Qty</th><th style="width:18%">Vendor</th><th style="width:16%">PO</th><th style="width:14%">State</th><th style="width:8%">Bay</th></tr></thead><tbody>${
+      lines.map(l=>`<tr><td>${escH(l.part)}${l.desc&&l.desc!==l.part?`<div class="kit-line-sub">${escH(l.desc)}</div>`:''}</td><td>${escH(l.qty)}</td><td class="muted">${escH(l.vendor||'—')}</td><td class="muted">${escH(l.po||'—')}</td><td><span class="kit-flag ${l._c.k==='out'?'':'info'}">${escH(l._c.label)}</span></td><td class="muted">${escH(l.bay||'—')}</td></tr>`).join('')}</tbody></table></details>`;
+  };
+  const head=`<div class="ktj-head"><span>Job</span><span>Install</span><span>Kit</span><span>Outstanding</span></div>`;
+  const risk=byJob.filter(g=>g.s.rag==='red'||g.s.rag==='amber'),ok=byJob.filter(g=>!(g.s.rag==='red'||g.s.rag==='amber'));
+  body.innerHTML=byJob.length?
+    (risk.length?`<div class="ma-group red">At Risk · ${risk.length} job${risk.length>1?'s':''} within ${KIT_AMBER_DAYS} working days of install</div>${head}${risk.map(jobRow).join('')}`:`<div class="ma-group">At Risk</div><div class="kit-box" style="padding:6px 0 4px">Nothing at risk in the next ${KIT_AMBER_DAYS} working days.</div>`)+
+    (ok.length?`<details class="ktj-ok"${risk.length?'':' open'}><summary class="ma-group">On Track · ${ok.length} job${ok.length>1?'s':''} further out</summary>${head}${ok.map(jobRow).join('')}</details>`:'')
     :'<div class="empty-state">Nothing here — all clear.</div>';
+  body.querySelectorAll('.kt-job').forEach(el=>el.addEventListener('click',ev=>ev.preventDefault()));
   wireCommentButtons(body,()=>{});
 }
 
